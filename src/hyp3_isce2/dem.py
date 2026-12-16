@@ -27,6 +27,33 @@ from shapely.geometry import box
 gdal.UseExceptions()
 
 
+def shift_isce_xml_to_pixel_center(image_path: Path) -> str:
+    """Shift ISCE XML Coordinate1/2 startingValue by +delta/2 from GDAL pixel corner to pixel centre.
+
+    GDAL's ISCE driver writes the GeoTransform upper-left pixel corner verbatim into ``startingValue``,
+    whereas ISCE2 evaluates samples at ``startingValue + index * delta``. Shifting by ``delta / 2``
+    aligns ISCE2's sample coordinates with the pixel centres of the source GDAL Area raster.
+    """
+    xml_path = str(image_path) + '.xml'
+    assert Path(xml_path).exists()
+    root = etree.parse(xml_path).getroot()
+
+    for coord in ('Coordinate1', 'Coordinate2'):
+        start_el = root.find(f"./component[@name='{coord}']/property[@name='startingValue']/value")
+        delta_el = root.find(f"./component[@name='{coord}']/property[@name='delta']/value")
+        if start_el is not None and delta_el is not None and start_el.text and delta_el.text:
+            shifted = float(start_el.text) + float(delta_el.text) / 2.0
+            start_el.text = repr(shifted)
+
+    with open(xml_path, 'wb') as file:
+        file.write(etree.tostring(root, pretty_print=True))
+
+    aux_path = Path(str(image_path) + '.aux.xml')
+    if aux_path.exists():
+        aux_path.unlink()
+    return xml_path
+
+
 def tag_dem_xml_as_ellipsoidal(dem_path: Path) -> str:
     xml_path = str(dem_path) + '.xml'
     assert Path(xml_path).exists()
@@ -89,6 +116,7 @@ def download_dem_for_isce2(extent: tuple[float, float, float, float], dem_path: 
         )
         gdal.Translate(str(dem_path), tmp_dem.name, format='ISCE')
 
+    shift_isce_xml_to_pixel_center(dem_path)
     xml_path = tag_dem_xml_as_ellipsoidal(dem_path)
     fix_image_xml(xml_path)
     return dem_path

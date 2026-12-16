@@ -99,6 +99,25 @@ def get_product_name(
     )
 
 
+def shift_isce2_geotransform_to_area(
+    geotransform: tuple[float, float, float, float, float, float],
+) -> tuple[float, float, float, float, float, float]:
+    """Convert an ISCE2 node-referenced GeoTransform to a GDAL corner-referenced (Area) GeoTransform.
+
+    ISCE2 evaluates geocoded radar samples at ``(startingValue + i * delta)``, which GDAL's ISCE driver
+    exposes verbatim as the upper-left corner of pixel ``(0, 0)``. Shifting the origin by half a pixel
+    places each pixel's centre at its evaluated coordinate before warping to UTM.
+    """
+    return (
+        geotransform[0] - geotransform[1] / 2.0,
+        geotransform[1],
+        geotransform[2],
+        geotransform[3] - geotransform[5] / 2.0,
+        geotransform[4],
+        geotransform[5],
+    )
+
+
 def translate_outputs(
     product_name: str,
     pixel_size: int,
@@ -113,6 +132,7 @@ def translate_outputs(
     src_ds = gdal.Open('merged/filt_topophase.unw.geo')
     src_geotransform = src_ds.GetGeoTransform()
     src_projection = src_ds.GetProjection()
+    area_geotransform = shift_isce2_geotransform_to_area(src_geotransform)
 
     target_ds = gdal.Open('merged/dem.crop', gdal.GA_Update)
     target_ds.SetGeoTransform(src_geotransform)
@@ -139,6 +159,9 @@ def translate_outputs(
             noData=0,
             creationOptions=['TILED=YES', 'COMPRESS=LZW', 'NUM_THREADS=ALL_CPUS'],
         )
+        ds = gdal.Open(out_file, gdal.GA_Update)
+        ds.SetGeoTransform(area_geotransform)
+        del ds
     make_kmz(f'{product_name}/{product_name}_amp.tif', f'{product_name}/{product_name}_amp.kmz')
 
     # Use numpy.angle to extract the phase component of the complex wrapped interferogram
@@ -151,6 +174,9 @@ def translate_outputs(
         '--creation-option TILED=YES --creation-option COMPRESS=LZW --creation-option NUM_THREADS=ALL_CPUS'
     )
     subprocess.run(cmd.split(' '), check=True)
+    ds = gdal.Open(f'{product_name}/{product_name}_{wrapped_phase.suffix}.tif', gdal.GA_Update)
+    ds.SetGeoTransform(area_geotransform)
+    del ds
 
     make_kmz(
         f'{product_name}/{product_name}_{wrapped_phase.suffix}.tif',
@@ -175,6 +201,9 @@ def translate_outputs(
         '--creation-option TILED=YES --creation-option COMPRESS=LZW --creation-option NUM_THREADS=ALL_CPUS'
     )
     subprocess.run(cmd.split(' '), check=True)
+    ds = gdal.Open(f'{product_name}/{product_name}_{incidence_angle.suffix}.tif', gdal.GA_Update)
+    ds.SetGeoTransform(area_geotransform)
+    del ds
 
     # Performs the inverse of the operation performed by MintPy:
     # https://github.com/insarlab/MintPy/blob/df96e0b73f13cc7e2b6bfa57d380963f140e3159/src/mintpy/objects/stackDict.py#L739-L745
@@ -189,12 +218,11 @@ def translate_outputs(
         '--creation-option TILED=YES --creation-option COMPRESS=LZW --creation-option NUM_THREADS=ALL_CPUS'
     )
     subprocess.run(cmd.split(' '), check=True)
-
-    ds = gdal.Open('merged/filt_topophase.unw.geo')
-    geotransform = ds.GetGeoTransform()
+    ds = gdal.Open(f'{product_name}/{product_name}_{azimuth_angle.suffix}.tif', gdal.GA_Update)
+    ds.SetGeoTransform(area_geotransform)
     del ds
 
-    epsg = utm_from_lon_lat(geotransform[0], geotransform[3])
+    epsg = utm_from_lon_lat(area_geotransform[0], area_geotransform[3])
     files = [str(path) for path in Path(product_name).glob('*.tif')]
     for file in files:
         gdal.Warp(
@@ -232,9 +260,17 @@ def convert_raster_from_isce2_gdal(input_image, ref_image, output_image):
 
     del ref_ds
 
+    in_ds = gdal.Open(input_image)
+    warp_src = input_image
+    vrt_ds = None
+    if in_ds.GetDriver().ShortName == 'ISCE':
+        vrt_ds = gdal.Translate('', in_ds, format='VRT')
+        vrt_ds.SetGeoTransform(shift_isce2_geotransform_to_area(in_ds.GetGeoTransform()))
+        warp_src = vrt_ds
+
     gdal.Warp(
         output_image,
-        input_image,
+        warp_src,
         dstSRS=f'epsg:{epsg}',
         creationOptions=['TILED=YES', 'COMPRESS=LZW', 'NUM_THREADS=ALL_CPUS'],
         outputBounds=[minx, miny, maxx, maxy],
@@ -242,6 +278,7 @@ def convert_raster_from_isce2_gdal(input_image, ref_image, output_image):
         yRes=pixel_size,
         targetAlignedPixels=True,
     )
+    del vrt_ds, in_ds
 
 
 def water_mask(unwrapped_phase: str, water_mask: str) -> None:

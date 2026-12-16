@@ -114,6 +114,15 @@ def test_get_relative_orbit(test_data_dir):
     assert packaging.get_relative_orbit(safe_path) == 108
 
 
+def test_shift_isce2_geotransform_to_area():
+    src_gt = (16.0, 0.0004, 0.0, 52.8, 0.0, -0.0004)
+    shifted = packaging.shift_isce2_geotransform_to_area(src_gt)
+    assert shifted == pytest.approx((15.9998, 0.0004, 0.0, 52.8002, 0.0, -0.0004))
+    # Pixel (0, 0) centre in GDAL Area convention equals ISCE2's startingValue node
+    assert shifted[0] + shifted[1] / 2.0 == pytest.approx(src_gt[0])
+    assert shifted[3] + shifted[5] / 2.0 == pytest.approx(src_gt[3])
+
+
 def test_get_pixel_size():
     assert packaging.get_pixel_size(20, 4) == 80
     assert packaging.get_pixel_size(10, 2) == 40

@@ -24,6 +24,9 @@ def get_projection_window(filename: Path | str):
     pixel_size_y = geotransform[5]
     x_min = geotransform[0]
     y_max = geotransform[3]
+    if ds.GetDriver().ShortName == 'ISCE':
+        x_min -= pixel_size_x / 2.0
+        y_max -= pixel_size_y / 2.0
     x_max = x_min + pixel_size_x * ds.RasterXSize
     y_min = y_max + pixel_size_y * ds.RasterYSize
     return x_min, y_max, x_max, y_min, pixel_size_x, pixel_size_y
@@ -141,3 +144,7 @@ def create_water_mask(
         '--overwrite',
     ]
     subprocess.run(flip_values_command, check=True)
+    if gdal_format == 'ISCE':
+        from hyp3_isce2.dem import shift_isce_xml_to_pixel_center
+
+        shift_isce_xml_to_pixel_center(Path(output_image))

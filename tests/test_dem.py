@@ -4,6 +4,30 @@ from pytest import raises
 from hyp3_isce2 import dem
 
 
+def test_shift_isce_xml_to_pixel_center(tmp_path):
+    dem_path = tmp_path / 'test.dem'
+    xml_path = tmp_path / 'test.dem.xml'
+    xml_path.write_text(
+        '<imageFile>'
+        '<component name="Coordinate1">'
+        '<property name="startingValue"><value>16.0</value></property>'
+        '<property name="delta"><value>0.0004</value></property>'
+        '</component>'
+        '<component name="Coordinate2">'
+        '<property name="startingValue"><value>52.8</value></property>'
+        '<property name="delta"><value>-0.0004</value></property>'
+        '</component>'
+        '</imageFile>'
+    )
+
+    shifted_xml = dem.shift_isce_xml_to_pixel_center(dem_path)
+    root = etree.parse(shifted_xml).getroot()
+    c1 = float(root.find("./component[@name='Coordinate1']/property[@name='startingValue']/value").text)
+    c2 = float(root.find("./component[@name='Coordinate2']/property[@name='startingValue']/value").text)
+    assert abs(c1 - 16.0002) < 1e-12
+    assert abs(c2 - 52.7998) < 1e-12
+
+
 def test_tag_dem_xml_as_ellipsoidal(tmp_path):
     dem_path = tmp_path / 'test_dem.tif'
     xml_path = str(dem_path) + '.xml'
